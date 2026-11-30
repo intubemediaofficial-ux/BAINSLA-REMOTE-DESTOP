@@ -136,14 +136,15 @@ const newId = () => {
   while (db.prepare('SELECT id FROM devices WHERE id = ?').get(id));
   return id;
 };
-const makeIceServers = () => {
+const makeIceServers = (identity) => {
   const urls = [
     `stun:${TURN_HOST}:3478`,
     `turn:${TURN_HOST}:3478?transport=udp`,
     `turn:${TURN_HOST}:3478?transport=tcp`
   ];
   if (!TURN_SECRET) return [{ urls: urls[0] }];
-  const username = `${Math.floor(Date.now() / 1000) + 86400}:${crypto.randomBytes(8).toString('hex')}`;
+  const quotaId = crypto.createHash('sha256').update(String(identity)).digest('hex').slice(0, 16);
+  const username = `${Math.floor(Date.now() / 1000) + 86400}:${quotaId}`;
   const credential = crypto.createHmac('sha1', TURN_SECRET).update(username).digest('base64');
   return [{ urls, username, credential }];
 };
@@ -171,7 +172,7 @@ const settingsGet = db.prepare('SELECT value FROM settings WHERE key = ?');
 const settingsSet = db.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
 const updateSessionEnd = db.prepare('UPDATE sessions SET ended_at = ?, end_reason = ? WHERE id = ? AND ended_at IS NULL');
 
-app.get('/api/ice', (_req, res) => res.json({ iceServers: makeIceServers() }));
+app.get('/api/ice', (req, res) => res.json({ iceServers: makeIceServers(`ip:${requestIp(req)}`) }));
 app.get('/api/status', (req, res) => {
   const ids = String(req.query.ids || '').split(',').filter(Boolean);
   const result = {};
@@ -484,7 +485,7 @@ io.on('connection', (socket) => {
         os: String(payload.os || device.os || ''), version: String(payload.version || device.version || ''), ip: socketIp(socket) };
       db.prepare('UPDATE devices SET name = ?, platform = ?, os = ?, version = ?, ip = ?, last_seen = ? WHERE id = ?')
         .run(updated.name, updated.platform, updated.os, updated.version, updated.ip, nowIso(), id);
-      return ack({ ok: true, id, iceServers: makeIceServers() });
+      return ack({ ok: true, id, iceServers: makeIceServers(`device:${id}`) });
     }
     if (id) return ack({ ok: false, error: 'invalid_secret' });
     if (overLimit(`register|${socketIp(socket)}`, 30, 60 * 60 * 1000)) return ack({ ok: false, error: 'rate_limited' });
@@ -500,7 +501,7 @@ io.on('connection', (socket) => {
     socket.data.deviceId = allocatedId;
     socket.data.role = role;
     online.set(allocatedId, socket);
-    ack({ ok: true, id: allocatedId, secret, iceServers: makeIceServers() });
+    ack({ ok: true, id: allocatedId, secret, iceServers: makeIceServers(`device:${allocatedId}`) });
   });
   socket.on('agent:update', (payload = {}) => {
     if (!socket.data.deviceId) return;
@@ -552,7 +553,7 @@ io.on('connection', (socket) => {
     const hostInfo = db.prepare('SELECT name, platform FROM devices WHERE id = ?').get(session.deviceId);
     const accepted = {
       sessionId: session.id, permissions: payload.permissions || { control: true, clipboard: true, files: true },
-      iceServers: makeIceServers(),
+      iceServers: makeIceServers(`session:${session.id}`),
       hostInfo: { name: hostInfo?.name || 'Bainsla Remote', platform: hostInfo?.platform || 'unknown' }
     };
     session.viewerSocket.emit('session:accepted', accepted);
