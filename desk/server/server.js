@@ -436,6 +436,19 @@ function finishRejected(session, reason) {
       attempt.resetAt = attempt.until;
     }
     failedAttempts.set(key, attempt);
+    const deviceKey = `*|${session.deviceId}`;
+    const deviceAttempt = failedAttempts.get(deviceKey) || { count: 0, resetAt: 0, until: 0 };
+    if (deviceAttempt.resetAt <= timestamp) {
+      deviceAttempt.count = 0;
+      deviceAttempt.resetAt = timestamp + 60 * 60 * 1000;
+    }
+    deviceAttempt.count += 1;
+    if (deviceAttempt.count >= 20) {
+      deviceAttempt.count = 0;
+      deviceAttempt.until = timestamp + 30 * 60 * 1000;
+      deviceAttempt.resetAt = deviceAttempt.until;
+    }
+    failedAttempts.set(deviceKey, deviceAttempt);
   }
 }
 io.on('connection', (socket) => {
@@ -502,7 +515,8 @@ io.on('connection', (socket) => {
     if (overLimit(`connect|${ip}`, 30, 60 * 1000)) return ack({ ok: false, error: 'rate_limited' });
     const key = `${ip}|${target.id}`;
     const attempt = failedAttempts.get(key);
-    if (attempt?.until > Date.now()) return ack({ ok: false, error: 'rate_limited' });
+    const deviceAttempt = failedAttempts.get(`*|${target.id}`);
+    if (attempt?.until > Date.now() || deviceAttempt?.until > Date.now()) return ack({ ok: false, error: 'rate_limited' });
     const host = online.get(target.id);
     if (!host?.connected) return ack({ ok: false, error: 'offline' });
     const id = crypto.randomUUID();
