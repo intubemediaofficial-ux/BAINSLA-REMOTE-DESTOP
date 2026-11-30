@@ -416,40 +416,41 @@ function endSession(session, reason) {
   session.viewerSocket?.leave(session.id);
   sessions.delete(session.id);
 }
+const PASSWORD_LIMITS = [
+  { key: (ip, deviceId) => `${ip}|${deviceId}`, max: 5, windowMs: 10 * 60 * 1000, lockMs: 10 * 60 * 1000 },
+  { key: (_ip, deviceId) => `*|${deviceId}`, max: 20, windowMs: 60 * 60 * 1000, lockMs: 30 * 60 * 1000 }
+];
+const passwordLocked = (ip, deviceId) => PASSWORD_LIMITS.some((limit) => failedAttempts.get(limit.key(ip, deviceId))?.until > Date.now());
+function chargePasswordCheck(ip, deviceId) {
+  const timestamp = Date.now();
+  for (const limit of PASSWORD_LIMITS) {
+    const key = limit.key(ip, deviceId);
+    const attempt = failedAttempts.get(key) || { count: 0, resetAt: 0, until: 0 };
+    if (attempt.resetAt <= timestamp) {
+      attempt.count = 0;
+      attempt.resetAt = timestamp + limit.windowMs;
+    }
+    attempt.count += 1;
+    if (attempt.count >= limit.max) {
+      attempt.count = 0;
+      attempt.until = timestamp + limit.lockMs;
+      attempt.resetAt = attempt.until;
+    }
+    failedAttempts.set(key, attempt);
+  }
+}
+function refundPasswordCheck(session) {
+  for (const limit of PASSWORD_LIMITS) {
+    const attempt = failedAttempts.get(limit.key(session.viewerIp, session.deviceId));
+    if (attempt?.count > 0) attempt.count -= 1;
+  }
+}
 function finishRejected(session, reason) {
   session.viewerSocket?.emit('session:rejected', { sessionId: session.id, reason });
   session.hostSocket?.emit('session:closed', { sessionId: session.id, reason });
   updateSessionEnd.run(nowIso(), reason, session.id);
   sessions.delete(session.id);
-  if (reason === 'bad_password') {
-    const key = `${session.viewerIp}|${session.deviceId}`;
-    const timestamp = Date.now();
-    const attempt = failedAttempts.get(key) || { count: 0, resetAt: 0, until: 0 };
-    if (attempt.resetAt <= timestamp) {
-      attempt.count = 0;
-      attempt.resetAt = timestamp + 10 * 60 * 1000;
-    }
-    attempt.count += 1;
-    if (attempt.count >= 5) {
-      attempt.count = 0;
-      attempt.until = timestamp + 10 * 60 * 1000;
-      attempt.resetAt = attempt.until;
-    }
-    failedAttempts.set(key, attempt);
-    const deviceKey = `*|${session.deviceId}`;
-    const deviceAttempt = failedAttempts.get(deviceKey) || { count: 0, resetAt: 0, until: 0 };
-    if (deviceAttempt.resetAt <= timestamp) {
-      deviceAttempt.count = 0;
-      deviceAttempt.resetAt = timestamp + 60 * 60 * 1000;
-    }
-    deviceAttempt.count += 1;
-    if (deviceAttempt.count >= 20) {
-      deviceAttempt.count = 0;
-      deviceAttempt.until = timestamp + 30 * 60 * 1000;
-      deviceAttempt.resetAt = deviceAttempt.until;
-    }
-    failedAttempts.set(deviceKey, deviceAttempt);
-  }
+  if (session.password && reason !== 'bad_password') refundPasswordCheck(session);
 }
 io.on('connection', (socket) => {
   socket.on('agent:hello', (payload = {}, ack = () => {}) => {
@@ -513,12 +514,10 @@ io.on('connection', (socket) => {
     if (target.blocked) return ack({ ok: false, error: 'blocked' });
     const ip = socketIp(socket);
     if (overLimit(`connect|${ip}`, 30, 60 * 1000)) return ack({ ok: false, error: 'rate_limited' });
-    const key = `${ip}|${target.id}`;
-    const attempt = failedAttempts.get(key);
-    const deviceAttempt = failedAttempts.get(`*|${target.id}`);
-    if (attempt?.until > Date.now() || deviceAttempt?.until > Date.now()) return ack({ ok: false, error: 'rate_limited' });
+    if (payload.password && passwordLocked(ip, target.id)) return ack({ ok: false, error: 'rate_limited' });
     const host = online.get(target.id);
     if (!host?.connected) return ack({ ok: false, error: 'offline' });
+    if (payload.password) chargePasswordCheck(ip, target.id);
     const id = crypto.randomUUID();
     const viewerId = String(payload.viewerId || '');
     const record = {
@@ -546,7 +545,10 @@ io.on('connection', (socket) => {
     session.mode = payload.mode === 'unattended' ? 'unattended' : 'attended';
     db.prepare('UPDATE sessions SET mode = ?, accepted_at = ? WHERE id = ?')
       .run(session.mode, nowIso(), session.id);
-    failedAttempts.delete(`${session.viewerIp}|${session.deviceId}`);
+    if (session.password) {
+      refundPasswordCheck(session);
+      failedAttempts.delete(`${session.viewerIp}|${session.deviceId}`);
+    }
     const hostInfo = db.prepare('SELECT name, platform FROM devices WHERE id = ?').get(session.deviceId);
     const accepted = {
       sessionId: session.id, permissions: payload.permissions || { control: true, clipboard: true, files: true },
