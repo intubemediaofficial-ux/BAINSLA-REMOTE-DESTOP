@@ -430,8 +430,10 @@ function chargePasswordCheck(ip, deviceId) {
   for (const limit of PASSWORD_LIMITS) {
     const key = limit.key(ip, deviceId);
     const attempt = failedAttempts.get(key) || { count: 0, resetAt: 0, until: 0 };
-    if (attempt.resetAt <= timestamp && !(attempt.until > timestamp)) {
+    const lockExpired = attempt.until > 0 && attempt.until <= timestamp;
+    if (lockExpired || (attempt.resetAt <= timestamp && !(attempt.until > timestamp))) {
       attempt.count = 0;
+      attempt.until = 0;
       attempt.resetAt = timestamp + limit.windowMs;
     }
     attempt.count += 1;
