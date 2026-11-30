@@ -421,7 +421,10 @@ const PASSWORD_LIMITS = [
   { key: (ip, deviceId) => `${ip}|${deviceId}`, max: 5, windowMs: 10 * 60 * 1000, lockMs: 10 * 60 * 1000 },
   { key: (_ip, deviceId) => `*|${deviceId}`, max: 20, windowMs: 60 * 60 * 1000, lockMs: 30 * 60 * 1000 }
 ];
-const passwordLocked = (ip, deviceId) => PASSWORD_LIMITS.some((limit) => failedAttempts.get(limit.key(ip, deviceId))?.until > Date.now());
+const passwordLocked = (ip, deviceId) => PASSWORD_LIMITS.some((limit) => {
+  const attempt = failedAttempts.get(limit.key(ip, deviceId));
+  return attempt?.until > Date.now() && attempt.count >= limit.max;
+});
 function chargePasswordCheck(ip, deviceId) {
   const timestamp = Date.now();
   for (const limit of PASSWORD_LIMITS) {
@@ -433,7 +436,6 @@ function chargePasswordCheck(ip, deviceId) {
     }
     attempt.count += 1;
     if (attempt.count >= limit.max) {
-      attempt.count = 0;
       attempt.until = timestamp + limit.lockMs;
       attempt.resetAt = attempt.until;
     }
