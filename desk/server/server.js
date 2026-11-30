@@ -143,7 +143,7 @@ const makeIceServers = () => {
     `turn:${TURN_HOST}:3478?transport=tcp`
   ];
   if (!TURN_SECRET) return [{ urls: urls[0] }];
-  const username = `${Math.floor(Date.now() / 1000) + 86400}:kvdesk`;
+  const username = `${Math.floor(Date.now() / 1000) + 86400}:${crypto.randomBytes(8).toString('hex')}`;
   const credential = crypto.createHmac('sha1', TURN_SECRET).update(username).digest('base64');
   return [{ urls, username, credential }];
 };
