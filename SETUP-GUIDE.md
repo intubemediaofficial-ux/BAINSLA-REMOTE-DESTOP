@@ -39,7 +39,12 @@ pm2 start ecosystem.config.cjs && pm2 save && pm2 startup
 
 nginx + SSL: copy `deploy/bainsla-desk/nginx.conf` to `/etc/nginx/sites-available/bainsla-desk`, change the domain, enable it, then `certbot --nginx -d <your domain>`.
 
-TURN (needed when two PCs cannot connect directly): copy `deploy/bainsla-desk/turnserver.conf` to `/etc/turnserver.conf`, set your server IP and the same secret as `TURN_SECRET`, `systemctl enable --now coturn`. Open ports 3478 tcp/udp and 49160-49400 udp in the firewall.
+TURN (needed when two PCs cannot connect directly): copy `deploy/bainsla-desk/turnserver.conf` to `/etc/turnserver.conf`, set your server IP and the same secret as `TURN_SECRET`, `systemctl enable --now coturn`. Open ports 3478 tcp/udp and 49160-49400 udp in the firewall. TURN credentials are public (`/api/ice`), so stop relays from reaching this server's other ports: add these lines to `/etc/ufw/before.rules` right above `# allow all on loopback`, then `ufw reload`:
+
+```
+-A ufw-before-output -m owner --uid-owner turnserver -d SERVER_PUBLIC_IP -p udp --dport 49160:49400 -j ACCEPT
+-A ufw-before-output -m owner --uid-owner turnserver -d SERVER_PUBLIC_IP -j REJECT
+```
 
 ## 2. Admin panel
 
