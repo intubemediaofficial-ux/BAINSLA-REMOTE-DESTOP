@@ -430,22 +430,21 @@ function chargePasswordCheck(ip, deviceId) {
   for (const limit of PASSWORD_LIMITS) {
     const key = limit.key(ip, deviceId);
     const attempt = failedAttempts.get(key) || { count: 0, resetAt: 0, until: 0 };
-    if (attempt.resetAt <= timestamp) {
+    if (attempt.resetAt <= timestamp && !(attempt.until > timestamp)) {
       attempt.count = 0;
       attempt.resetAt = timestamp + limit.windowMs;
     }
     attempt.count += 1;
-    if (attempt.count >= limit.max) {
-      attempt.until = timestamp + limit.lockMs;
-      attempt.resetAt = attempt.until;
-    }
+    if (attempt.count >= limit.max) attempt.until = timestamp + limit.lockMs;
     failedAttempts.set(key, attempt);
   }
 }
 function refundPasswordCheck(session) {
   for (const limit of PASSWORD_LIMITS) {
     const attempt = failedAttempts.get(limit.key(session.viewerIp, session.deviceId));
-    if (attempt?.count > 0) attempt.count -= 1;
+    if (!(attempt?.count > 0)) continue;
+    attempt.count -= 1;
+    if (attempt.count < limit.max) attempt.until = 0;
   }
 }
 function finishRejected(session, reason) {
