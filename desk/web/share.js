@@ -23,8 +23,8 @@ function deviceName() {
 if (isCrawler) {
   $('share-code').textContent = '—';
 } else if (!supported) {
-  $('share-code').textContent = '—';
-  setStatus('This browser cannot share its screen. On a phone, install the Bainsla Remote app. You can still connect to others from the bar on top.');
+  $('share-ready').classList.add('no-share');
+  setStatus('A phone browser cannot share its own screen, so it has no address. To open another computer, type its address and password in the box above and tap Connect. To share this phone, install the Bainsla Remote app.');
 } else {
   const socket = io({ path: `${base}/socket.io`, reconnection: true });
   const hello = () => {

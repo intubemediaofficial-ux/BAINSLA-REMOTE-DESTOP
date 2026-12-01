@@ -318,6 +318,8 @@ th { font-size: 12px; }
 .share-status { margin: 16px 0 0; color: var(--muted); font-size: 14px; }
 .share-status::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #64748b; margin-right: 8px; }
 .share-status.is-online::before { background: #22c55e; box-shadow: 0 0 8px #22c55e88; }
+.no-share .your-address-row, .no-share .share-note { display: none; }
+.no-share .share-status { max-width: 620px; margin: 0 auto; line-height: 1.6; color: var(--soft); }
 .share-note { margin: 10px auto 0; max-width: 620px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .home-tabs { display: flex; gap: 30px; border-bottom: 1px solid var(--line); margin: 10px 0 22px; }
 .home-tabs a { padding: 10px 0; color: var(--muted); font-weight: 600; font-size: 17px; }
@@ -360,7 +362,7 @@ a.tile:hover { transform: translateY(-2px); box-shadow: 0 14px 34px #0007; }
   .site-header { width: calc(100% - 32px); }
   .home { width: calc(100% - 24px); margin-top: 16px; }
   .remote-bar { flex-wrap: wrap; padding: 10px; }
-  .remote-bar #desk-id { flex: 1 1 calc(100% - 30px); font-size: 17px; }
+  .remote-bar #desk-id { flex: 1 1 calc(100% - 30px); font-size: 17px; background: #0a0f26; border: 1px solid #2a3766; padding: 12px 13px; }
   .remote-bar .remote-bar-password { flex: 1 1 140px; width: auto; }
   .remote-bar .primary { flex: 1 1 110px; min-width: 0; }
   .your-address { padding: 30px 6px 22px; }
