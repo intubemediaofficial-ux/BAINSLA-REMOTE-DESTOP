@@ -176,8 +176,7 @@ const updateSessionEnd = db.prepare('UPDATE sessions SET ended_at = ?, end_reaso
 
 app.get('/api/ice', (req, res) => res.json({ iceServers: makeIceServers(`ip:${requestIp(req)}`) }));
 app.get('/api/status', (req, res) => {
-  if (overLimit(`status|${requestIp(req)}`, 300, 60 * 1000)) return res.status(429).json({ error: 'rate_limited' });
-  const ids = String(req.query.ids || '').split(',').filter(Boolean).slice(0, 100);
+  const ids = String(req.query.ids || '').split(',').filter(Boolean);
   const result = {};
   for (const target of ids) {
     const device = db.prepare('SELECT id FROM devices WHERE id = ? OR lower(alias) = lower(?)').get(target, target);
@@ -464,9 +463,9 @@ io.on('connection', (socket) => {
   // Payloads come from anonymous clients; a throw here would take the whole server down.
   const on = (event, handler) => socket.on(event, (payload, ack) => {
     const reply = typeof ack === 'function' ? ack : () => {};
-    const data = payload && typeof payload === 'object' ? payload : {};
+    if (!payload || typeof payload !== 'object') return reply({ ok: false, error: 'bad_request' });
     try {
-      handler(data, reply);
+      handler(payload, reply);
     } catch (error) {
       console.warn(`[socket] ${event} failed: ${error.message}`);
       reply({ ok: false, error: 'bad_request' });
@@ -516,6 +515,7 @@ io.on('connection', (socket) => {
       String(payload.name || 'Bainsla Remote device').slice(0, 120), String(payload.platform || 'linux').slice(0, 40),
       String(payload.os || '').slice(0, 120), String(payload.version || '').slice(0, 40), socketIp(socket), timestamp, timestamp
     );
+    if (online.get(socket.data.deviceId) === socket) online.delete(socket.data.deviceId);
     socket.data.deviceId = allocatedId;
     socket.data.role = role;
     online.set(allocatedId, socket);

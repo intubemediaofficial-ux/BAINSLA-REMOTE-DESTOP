@@ -240,11 +240,13 @@ async function main() {
     for (const event of ['agent:hello', 'agent:update', 'viewer:connect', 'session:answer', 'signal', 'session:end']) {
       hostile.emit(event, null);
       hostile.emit(event, 'text', 'not-a-function');
-      hostile.emit(event, { id: { toString: 1 }, targetId: { toString: 1 }, sessionId: { toString: 1 }, platform: { toString: 1 } });
+      hostile.emit(event, { id: { toString: 1 }, name: { toString: 1 }, targetId: { toString: 1 }, sessionId: { toString: 1 }, platform: { toString: 1 } });
     }
     await fetch(`${baseUrl}/api/admin/forgot`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"email":{"toString":1}}'
     });
+    const malformed = await new Promise((resolve) => hostile.emit('agent:hello', null, resolve));
+    if (malformed?.error !== 'bad_request') throw new Error('malformed agent:hello was not rejected');
     await jsonRequest('/health');
     console.log('PASS malformed anonymous payloads do not stop the server');
 
