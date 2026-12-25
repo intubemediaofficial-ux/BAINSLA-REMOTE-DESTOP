@@ -247,6 +247,16 @@ async function main() {
     });
     const malformed = await new Promise((resolve) => hostile.emit('agent:hello', null, resolve));
     if (malformed?.error !== 'bad_request') throw new Error('malformed agent:hello was not rejected');
+    const switcher = await connectSocket();
+    sockets.push(switcher);
+    const hello = (payload) => new Promise((resolve) => switcher.emit('agent:hello', payload, resolve));
+    const first = await hello({ name: 'smoke first' });
+    const second = await hello({ name: 'smoke second' });
+    createdIds.push(first.id, second.id);
+    await hello({ id: first.id, secret: first.secret });
+    const switched = await jsonRequest(`/api/status?ids=${first.id},${second.id}`);
+    if (switched[first.id] !== true || switched[second.id] !== false) throw new Error('re-registered socket kept its previous device online');
+    console.log('PASS a socket keeps only its current device online');
     await jsonRequest('/health');
     console.log('PASS malformed anonymous payloads do not stop the server');
 

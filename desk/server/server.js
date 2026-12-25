@@ -471,6 +471,9 @@ io.on('connection', (socket) => {
       reply({ ok: false, error: 'bad_request' });
     }
   });
+  const releaseOnline = () => {
+    if (online.get(socket.data.deviceId) === socket) online.delete(socket.data.deviceId);
+  };
   on('agent:hello', (payload, ack) => {
     const id = String(payload.id || '');
     const device = id && db.prepare('SELECT * FROM devices WHERE id = ?').get(id);
@@ -482,6 +485,7 @@ io.on('connection', (socket) => {
       if (role === 'service' && previous && previous.data.role !== 'service') {
         return ack({ ok: false, reason: 'agent_active' });
       }
+      releaseOnline();
       socket.data.deviceId = id;
       socket.data.role = role;
       online.set(id, socket);
@@ -515,7 +519,7 @@ io.on('connection', (socket) => {
       String(payload.name || 'Bainsla Remote device').slice(0, 120), String(payload.platform || 'linux').slice(0, 40),
       String(payload.os || '').slice(0, 120), String(payload.version || '').slice(0, 40), socketIp(socket), timestamp, timestamp
     );
-    if (online.get(socket.data.deviceId) === socket) online.delete(socket.data.deviceId);
+    releaseOnline();
     socket.data.deviceId = allocatedId;
     socket.data.role = role;
     online.set(allocatedId, socket);

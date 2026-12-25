@@ -52,21 +52,22 @@ function renderForgot(step = 'email', email = 'intubemediaofficial@gmail.com', m
   if (resend) resend.onclick = () => renderForgot('email', email);
   root.querySelector('#forgot-form').addEventListener('submit', async (event) => {
     event.preventDefault();
-    const values = Object.fromEntries(new FormData(event.currentTarget));
-    const button = event.currentTarget.querySelector('.button');
+    const form = event.currentTarget;
+    const values = Object.fromEntries(new FormData(form));
+    const button = form.querySelector('.button');
     button.disabled = true;
     try {
       if (step === 'email') {
         await request('/api/admin/forgot', { method: 'POST', body: JSON.stringify({ email: values.email }) });
         renderForgot('code', values.email);
       } else {
-        if (values.password !== values.confirm) { button.disabled = false; event.currentTarget.querySelector('.form-error').textContent = 'The two passwords do not match.'; return; }
+        if (values.password !== values.confirm) { button.disabled = false; form.querySelector('.form-error').textContent = 'The two passwords do not match.'; return; }
         await request('/api/admin/reset', { method: 'POST', body: JSON.stringify({ email, code: values.code, password: values.password }) });
         renderLogin('Password updated. Sign in with your new password.');
       }
     } catch (error) {
       button.disabled = false;
-      event.currentTarget.querySelector('.form-error').textContent = resetErrors[error.message] || 'Something went wrong. Try again.';
+      form.querySelector('.form-error').textContent = resetErrors[error.message] || 'Something went wrong. Try again.';
     }
   });
 }
