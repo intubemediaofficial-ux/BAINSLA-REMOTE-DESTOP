@@ -235,6 +235,19 @@ async function main() {
     assert.equal(stillOnline[serviceHello.id], true);
     console.log('PASS service hello is rejected while an agent is online');
 
+    const hostile = await connectSocket();
+    sockets.push(hostile);
+    for (const event of ['agent:hello', 'agent:update', 'viewer:connect', 'session:answer', 'signal', 'session:end']) {
+      hostile.emit(event, null);
+      hostile.emit(event, 'text', 'not-a-function');
+      hostile.emit(event, { id: { toString: 1 }, targetId: { toString: 1 }, sessionId: { toString: 1 }, platform: { toString: 1 } });
+    }
+    await fetch(`${baseUrl}/api/admin/forgot`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"email":{"toString":1}}'
+    });
+    await jsonRequest('/health');
+    console.log('PASS malformed anonymous payloads do not stop the server');
+
     console.log('SMOKE TESTS PASSED');
   } finally {
     for (const socket of sockets) socket.disconnect();
