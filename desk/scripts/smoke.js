@@ -235,6 +235,31 @@ async function main() {
     assert.equal(stillOnline[serviceHello.id], true);
     console.log('PASS service hello is rejected while an agent is online');
 
+    const hostile = await connectSocket();
+    sockets.push(hostile);
+    for (const event of ['agent:hello', 'agent:update', 'viewer:connect', 'session:answer', 'signal', 'session:end']) {
+      hostile.emit(event, null);
+      hostile.emit(event, 'text', 'not-a-function');
+      hostile.emit(event, { id: { toString: 1 }, name: { toString: 1 }, targetId: { toString: 1 }, sessionId: { toString: 1 }, platform: { toString: 1 } });
+    }
+    await fetch(`${baseUrl}/api/admin/forgot`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"email":{"toString":1}}'
+    });
+    const malformed = await new Promise((resolve) => hostile.emit('agent:hello', null, resolve));
+    if (malformed?.error !== 'bad_request') throw new Error('malformed agent:hello was not rejected');
+    const switcher = await connectSocket();
+    sockets.push(switcher);
+    const hello = (payload) => new Promise((resolve) => switcher.emit('agent:hello', payload, resolve));
+    const first = await hello({ name: 'smoke first' });
+    const second = await hello({ name: 'smoke second' });
+    createdIds.push(first.id, second.id);
+    await hello({ id: first.id, secret: first.secret });
+    const switched = await jsonRequest(`/api/status?ids=${first.id},${second.id}`);
+    if (switched[first.id] !== true || switched[second.id] !== false) throw new Error('re-registered socket kept its previous device online');
+    console.log('PASS a socket keeps only its current device online');
+    await jsonRequest('/health');
+    console.log('PASS malformed anonymous payloads do not stop the server');
+
     console.log('SMOKE TESTS PASSED');
   } finally {
     for (const socket of sockets) socket.disconnect();

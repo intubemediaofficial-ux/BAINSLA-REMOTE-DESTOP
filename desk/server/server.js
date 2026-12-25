@@ -65,6 +65,7 @@ app.disable('x-powered-by');
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Content-Security-Policy', "object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'");
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   if (req.headers['x-forwarded-proto'] === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   next();
@@ -117,6 +118,7 @@ const overLimit = (key, limit, windowMs) => {
 setInterval(() => {
   const now = Date.now();
   for (const [key, bucket] of rateBuckets) if (bucket.resetAt <= now) rateBuckets.delete(key);
+  for (const [key, attempt] of failedAttempts) if (attempt.resetAt <= now && attempt.until <= now) failedAttempts.delete(key);
 }, 10 * 60 * 1000).unref();
 const requestIp = (req) => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
 const secureFlag = (req) => (req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '');
@@ -340,7 +342,8 @@ async function sendAdminMail(to, subject, html) {
   });
   if (!response.ok) throw new Error(`mail_failed_${response.status}`);
 }
-app.post('/api/admin/forgot', async (req, res) => {
+app.post('/api/admin/forgot', (req, res, next) => sendResetCode(req, res).catch(next));
+async function sendResetCode(req, res) {
   const email = String(req.body?.email || '').toLowerCase().trim();
   const admin = db.prepare('SELECT email FROM admins WHERE email = ?').get(email);
   if (!admin) return res.json({ ok: true });
@@ -361,7 +364,7 @@ app.post('/api/admin/forgot', async (req, res) => {
     console.error('admin reset mail', error.message);
     res.status(502).json({ error: 'mail_failed' });
   }
-});
+}
 app.post('/api/admin/reset', (req, res) => {
   const email = String(req.body?.email || '').toLowerCase().trim();
   const code = String(req.body?.code || '').trim();
@@ -457,7 +460,21 @@ function finishRejected(session, reason) {
   if (session.password && reason !== 'bad_password') refundPasswordCheck(session);
 }
 io.on('connection', (socket) => {
-  socket.on('agent:hello', (payload = {}, ack = () => {}) => {
+  // Payloads come from anonymous clients; a throw here would take the whole server down.
+  const on = (event, handler) => socket.on(event, (payload, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    if (!payload || typeof payload !== 'object') return reply({ ok: false, error: 'bad_request' });
+    try {
+      handler(payload, reply);
+    } catch (error) {
+      console.warn(`[socket] ${event} failed: ${error.message}`);
+      reply({ ok: false, error: 'bad_request' });
+    }
+  });
+  const releaseOnline = () => {
+    if (online.get(socket.data.deviceId) === socket) online.delete(socket.data.deviceId);
+  };
+  on('agent:hello', (payload, ack) => {
     const id = String(payload.id || '');
     const device = id && db.prepare('SELECT * FROM devices WHERE id = ?').get(id);
     const role = payload.role === 'service' ? 'service' : 'agent';
@@ -468,6 +485,7 @@ io.on('connection', (socket) => {
       if (role === 'service' && previous && previous.data.role !== 'service') {
         return ack({ ok: false, reason: 'agent_active' });
       }
+      releaseOnline();
       socket.data.deviceId = id;
       socket.data.role = role;
       online.set(id, socket);
@@ -484,8 +502,8 @@ io.on('connection', (socket) => {
         previous.emit('agent:replaced');
         previous.disconnect(true);
       }
-      const updated = { name: String(payload.name || device.name), platform: String(payload.platform || device.platform),
-        os: String(payload.os || device.os || ''), version: String(payload.version || device.version || ''), ip: socketIp(socket) };
+      const updated = { name: String(payload.name || device.name).slice(0, 120), platform: String(payload.platform || device.platform).slice(0, 40),
+        os: String(payload.os || device.os || '').slice(0, 120), version: String(payload.version || device.version || '').slice(0, 40), ip: socketIp(socket) };
       db.prepare('UPDATE devices SET name = ?, platform = ?, os = ?, version = ?, ip = ?, last_seen = ? WHERE id = ?')
         .run(updated.name, updated.platform, updated.os, updated.version, updated.ip, nowIso(), id);
       return ack({ ok: true, id, iceServers: makeIceServers(`device:${id}`) });
@@ -498,20 +516,21 @@ io.on('connection', (socket) => {
     db.prepare(`INSERT INTO devices(id, secret_hash, name, platform, os, version, ip, created_at, last_seen)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       allocatedId, crypto.createHash('sha256').update(secret).digest('hex'),
-      String(payload.name || 'Bainsla Remote device').slice(0, 120), String(payload.platform || 'linux'),
-      String(payload.os || ''), String(payload.version || ''), socketIp(socket), timestamp, timestamp
+      String(payload.name || 'Bainsla Remote device').slice(0, 120), String(payload.platform || 'linux').slice(0, 40),
+      String(payload.os || '').slice(0, 120), String(payload.version || '').slice(0, 40), socketIp(socket), timestamp, timestamp
     );
+    releaseOnline();
     socket.data.deviceId = allocatedId;
     socket.data.role = role;
     online.set(allocatedId, socket);
     ack({ ok: true, id: allocatedId, secret, iceServers: makeIceServers(`device:${allocatedId}`) });
   });
-  socket.on('agent:update', (payload = {}) => {
+  on('agent:update', (payload) => {
     if (!socket.data.deviceId) return;
     const name = String(payload.name || '').trim().slice(0, 120);
     if (name) db.prepare('UPDATE devices SET name = ?, last_seen = ? WHERE id = ?').run(name, nowIso(), socket.data.deviceId);
   });
-  socket.on('viewer:connect', (payload = {}, ack = () => {}) => {
+  on('viewer:connect', (payload, ack) => {
     const targetId = String(payload.targetId || '');
     const target = db.prepare('SELECT * FROM devices WHERE id = ? OR lower(alias) = lower(?)').get(targetId, targetId);
     if (!target) return ack({ ok: false, error: 'not_found' });
@@ -523,7 +542,7 @@ io.on('connection', (socket) => {
     if (!host?.connected) return ack({ ok: false, error: 'offline' });
     if (payload.password) chargePasswordCheck(ip, target.id);
     const id = crypto.randomUUID();
-    const viewerId = String(payload.viewerId || '');
+    const viewerId = String(payload.viewerId || '').slice(0, 64);
     const record = {
       id, deviceId: target.id, viewerId: viewerId || null, viewerName: String(payload.viewerName || 'Viewer').slice(0, 120),
       viewerIp: ip, hostSocket: host, viewerSocket: socket, mode: 'attended', accepted: false, ended: false,
@@ -541,10 +560,10 @@ io.on('connection', (socket) => {
     host.emit('session:request', record.requestPayload);
     ack({ ok: true, sessionId: id });
   });
-  socket.on('session:answer', (payload = {}) => {
+  on('session:answer', (payload) => {
     const session = sessions.get(String(payload.sessionId));
     if (!session || session.hostSocket !== socket) return;
-    if (!payload.accept) return finishRejected(session, payload.reason || 'rejected');
+    if (!payload.accept) return finishRejected(session, String(payload.reason || 'rejected').slice(0, 60));
     session.accepted = true;
     session.mode = payload.mode === 'unattended' ? 'unattended' : 'attended';
     db.prepare('UPDATE sessions SET mode = ?, accepted_at = ? WHERE id = ?')
@@ -562,7 +581,7 @@ io.on('connection', (socket) => {
     session.viewerSocket.emit('session:accepted', accepted);
     session.hostSocket.emit('session:accepted', accepted);
   });
-  socket.on('signal', (payload = {}) => {
+  on('signal', (payload) => {
     const session = sessions.get(String(payload.sessionId));
     if (!session || !session.accepted) return;
     const peer = session.hostSocket === socket ? session.viewerSocket : session.viewerSocket === socket ? session.hostSocket : null;
@@ -576,9 +595,9 @@ io.on('connection', (socket) => {
     }
     peer.emit('signal', { sessionId: session.id, data: payload.data });
   });
-  socket.on('session:end', (payload = {}) => {
+  on('session:end', (payload) => {
     const session = sessions.get(String(payload.sessionId));
-    if (session && socketsForSession(session).includes(socket)) endSession(session, payload.reason || 'ended');
+    if (session && socketsForSession(session).includes(socket)) endSession(session, String(payload.reason || 'ended').slice(0, 60));
   });
   socket.on('disconnect', () => {
     const id = socket.data.deviceId;
